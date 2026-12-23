@@ -1,0 +1,178 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  USER
+  AUTHOR
+  ADMIN
+}
+
+/// LIVE = быстрый квиз (PIN + таймер на вопрос)
+/// SELF_PACED = самостоятельный тест (свой темп, дедлайн, попытки)
+enum QuizMode {
+  LIVE
+  SELF_PACED
+}
+
+enum AttemptStatus {
+  STARTED
+  FINISHED
+  EXPIRED
+}
+
+enum ThemeMode {
+  light
+  dark
+  system
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  nickname     String
+  role         Role     @default(USER)
+  createdAt    DateTime @default(now())
+
+  quizzes            Quiz[]
+  attempts           QuizAttempt[]
+  stats              UserStats?
+  xpEvents           XpEvent[]
+  userAchievements   UserAchievement[]
+}
+
+model UserStats {
+  userId          String     @id
+  user            User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  xpTotal         Int        @default(0)
+  level           Int        @default(1)
+  streakDays      Int        @default(0)
+  lastActiveDate  DateTime?
+  themeMode       ThemeMode  @default(system)
+  updatedAt       DateTime   @updatedAt @default(now())
+
+  @@index([xpTotal(sort: Desc), level(sort: Desc)])
+}
+
+model XpEvent {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind       String
+  amount     Int
+  dedupeKey  String   @unique
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([createdAt])
+}
+
+model Achievement {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  title       String
+  description String
+  icon        String
+  xpReward    Int      @default(0)
+  sortOrder   Int      @default(0)
+
+  users UserAchievement[]
+}
+
+model UserAchievement {
+  userId        String
+  achievementId String
+  unlockedAt    DateTime @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@id([userId, achievementId])
+}
+
+model Quiz {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  /// DRAFT | PUBLISHED
+  status      String   @default("DRAFT")
+  mode        QuizMode @default(LIVE)
+  pin         String?  @unique
+  authorId    String
+  author      User     @relation(fields: [authorId], references: [id])
+  /// Дедлайн для SELF_PACED (null = без дедлайна)
+  deadlineAt  DateTime?
+  /// Лимит попыток для SELF_PACED (null = без лимита; LIVE обычно 1)
+  maxAttempts Int      @default(1)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt @default(now())
+
+  questions Question[]
+  attempts  QuizAttempt[]
+}
+
+model Question {
+  id         String   @id @default(cuid())
+  quizId     String
+  quiz       Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  title      String
+  prompt     String
+  type       String   @default("single")
+  seconds    Int      @default(30)
+  points     Int      @default(100)
+  order      Int
+
+  options Option[]
+  answers QuizAnswer[]
+}
+
+model Option {
+  id         String   @id @default(cuid())
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  text       String
+  isCorrect  Boolean  @default(false)
+  order      Int
+}
+
+model QuizAttempt {
+  id             String        @id @default(cuid())
+  quizId         String
+  quiz           Quiz          @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status         AttemptStatus @default(STARTED)
+  score          Int           @default(0)
+  correctCount   Int           @default(0)
+  totalQuestions Int           @default(0)
+  durationSec    Int?
+  startedAt      DateTime      @default(now())
+  finishedAt     DateTime?
+
+  answers QuizAnswer[]
+
+  @@index([quizId, userId])
+  @@index([userId])
+}
+
+model QuizAnswer {
+  id         String      @id @default(cuid())
+  attemptId  String
+  attempt    QuizAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId String
+  question   Question    @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  /// Выбранные option id (JSON-массив строк)
+  optionIds  String[]    @default([])
+  textAnswer String?
+  isCorrect  Boolean     @default(false)
+  points     Int         @default(0)
+
+  @@unique([attemptId, questionId])
+}
